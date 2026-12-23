@@ -1,0 +1,213 @@
+<!doctype html><meta charset="utf-8"><title>Solver de cubo bandaged</title>
+<meta name="claude:search" content="Prototipo para resolver un cubo de Rubik bandaged: marcas las piezas pegadas, pintas el estado actual y obtienes los movimientos en notación estándar. Bandaged cube solver.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:light;--bg:#f4f4f6;--card:#fff;--fg:#17171a;--mut:#666a73;--line:#d9dae0;--ac:#3457d5;box-sizing:border-box;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#121215;--card:#1d1d22;--fg:#ececf1;--mut:#a2a5ae;--line:#383942;--ac:#5b7cf0}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121215;--card:#1d1d22;--fg:#ececf1;--mut:#a2a5ae;--line:#383942;--ac:#5b7cf0}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;margin:0 auto;padding:16px 12px;max-width:460px}
+h3{margin:0 0 12px;font-size:20px}section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+#help{color:var(--mut);font-size:14px;margin:10px 0 0}.row{display:flex;gap:8px}.row button{flex:1}
+button{font:inherit;font-weight:600;min-height:44px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:10px;cursor:pointer}
+button.on,#go{background:var(--ac);border-color:var(--ac);color:#fff}button:disabled{opacity:.4;cursor:default}
+#pal{display:flex;justify-content:space-between;margin-top:10px}#pal:empty{display:none}#pal button{width:44px;border-radius:50%;color:#000;border:2px solid var(--line)}
+#net{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.f{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;align-content:start}
+.f b{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:1;overflow:hidden;border:1px solid #0006;border-radius:4px;cursor:pointer;color:#000;font-size:11px;line-height:1}
+#msg{margin:10px 2px;min-height:1.4em}#out{font:600 18px/1.9 ui-monospace,monospace;overflow-wrap:anywhere;margin:0}#out:empty{display:none}
+</style>
+<h3>Solver bandaged</h3>
+<section><div class="row"><button id="mg">Pegar piezas</button><button id="mc">Pintar colores</button></div><div id="pal"></div><p id="help"></p></section>
+<section id="net"></section>
+<div class="row"><button id="go">Resolver</button><button id="st" disabled>Parar</button><button id="rs">Borrar todo</button></div>
+<p id="msg" role="status"></p><section id="sec"><p id="out"></p></section>
+<style>#sec:has(#out:empty){display:none}</style>
+<script type="text/js-worker" id="w">
+function engine(glue,col){
+const S=[],id={};for(let x=-1;x<2;x++)for(let y=-1;y<2;y++)for(let z=-1;z<2;z++){const p=[x,y,z];for(let a=0;a<3;a++)if(p[a]){const n=[0,0,0];n[a]=p[a];id[p+'|'+n]=S.length;S.push({p,n})}}
+const AX=[1,1,0,0,2,2],SG=[1,-1,1,-1,1,-1],FN='UDRLFB';
+const rot=(v,a,s)=>{const i=(a+1)%3,j=(a+2)%3,w=v.slice();w[i]=s*v[j]+0;w[j]=-s*v[i]+0;return w};
+const P=[];for(let m=0;m<18;m++){const a=AX[m/3|0],s=SG[m/3|0];P.push(S.map(({p,n},i)=>{if(p[a]!==s)return i;for(let t=0;t<=m%3;t++){p=rot(p,a,s);n=rot(n,a,s)}return id[p+'|'+n]}))}
+// facelet (face,k) -> cubie position
+const cell=(f,k)=>{const r=k/3|0,c=k%3,h=c-1,v=r-1;return [[h,1,v],[h,-1,-v],[1,-v,-h],[-1,-v,h],[h,-v,1],[-h,-v,-1]][f]};
+const nrm=f=>{const n=[0,0,0];n[AX[f]]=SG[f];return n};
+const par={},find=k=>par[k]&&par[k]!==k?find(par[k]):k;
+for(const[f,a,b]of glue){const x=find(''+cell(f,a)),y=find(''+cell(f,b));par[x]=x;par[y]=x}
+const groups={};for(const k in par)(groups[find(k)]=groups[find(k)]||[]).push(k);
+let blocks=Object.values(groups).map(g=>g.map(c=>S.findIndex(s=>''+s.p===c)));
+const can=(s,f)=>blocks.every(b=>{let n=0;for(const h of b)if(S[s[h]].p[AX[f]]===SG[f])n++;return !n||n===b.length});
+const ap=(s,m)=>s.map(i=>P[m][i]);
+const run=(s,seq)=>{for(const m of seq){if(!can(s,m/3|0))return null;s=ap(s,m)}return s};
+const solved=S.map((_,i)=>i);
+const cub={};S.forEach((s,i)=>(cub[s.p]=cub[s.p]||[]).push(i));
+const pieces=Object.values(cub).filter(c=>c.length>1);
+// state from colours
+const at=S.map(({p,n})=>{for(let f=0;f<6;f++)if(''+nrm(f)===''+n)for(let k=0;k<9;k++)if(''+cell(f,k)===''+p)return col[f][k]});
+const home=S.map(({n})=>[0,1,2,3,4,5].find(f=>''+nrm(f)===''+n));
+const start=solved.slice(),used=new Set();
+for(const h of pieces){const want=h.map(i=>home[i]).sort().join();const c=pieces.find(c=>!used.has(c)&&c.map(i=>at[i]).sort().join()===want);if(!c)throw Error('Los colores no forman un cubo válido: revisa las caras.');used.add(c);for(const i of h)start[i]=c.find(j=>at[j]===home[i])}
+blocks=blocks.map(b=>b.map(c=>start.indexOf(c)));
+function check(){
+ const posOf=h=>cub[S[start[h]].p],axis=i=>S[i].n.findIndex(v=>v);
+ let tw=0,fl=0,odd=0,n2=0,n3=0;const seenP=new Set();
+ for(const pc of pieces){const to=posOf(pc[0]);
+  const prim=c=>c.find(i=>S[i].n[1])??c.find(i=>S[i].n[2]);
+  const a=axis(start[prim(pc)]);
+  if(pc.length===3){const[x,y,z]=S[to[0]].p;tw+=(x*y*z>0?[1,0,2]:[1,2,0]).indexOf(a)}
+  else if(a!==axis(prim(to)))fl++;
+  if(!seenP.has(pc)){let c=pc,len=0;while(!seenP.has(c)){seenP.add(c);const t=posOf(c[0]);c=pieces.find(q=>S[q[0]].p+''===S[t[0]].p+'');len++}odd^=(len-1)&1}}
+ if(tw%3)throw Error('Imposible: hay alguna esquina girada (el giro total de las esquinas no cuadra).');
+ if(fl%2)throw Error('Imposible: hay una arista volteada (tienen que ser un número par).');
+ if(odd)throw Error('Imposible: hay dos piezas intercambiadas. Revisa los colores.');
+ let R=[v=>v];const rs=[0,1,2].map(a=>v=>rot(v,a,1)),keyR=f=>''+[[1,0,0],[0,1,0],[0,0,1]].map(f),have=new Set([keyR(R[0])]);
+ for(let i=0;i<R.length;i++)for(const r of rs){const f=R[i],g=v=>r(f(v));if(!have.has(keyR(g))){have.add(keyR(g));R.push(g)}}
+ for(const b of blocks){const st=b.flatMap(h=>cub[S[h].p]);
+  if(!R.some(r=>st.every(i=>r(S[i].p)+''===S[start[i]].p+''&&r(S[i].n)+''===S[start[i]].n+'')))throw Error('Imposible: un bloque pegado aparece separado o mal orientado. Revisa los pegados y los colores.')}
+}
+function solve(log){
+ check();
+ const inv=m=>m-m%3+2-m%3, key=s=>String.fromCharCode(...s);
+ log('Preparando algoritmos…');
+ const tree=[{s:solved,q:[]}],seen=new Set([key(solved)]);
+ for(let n=0;n<tree.length&&tree.length<120000;n++){const{s,q}=tree[n];for(let m=0;m<18;m++){if(q.length&&(q[q.length-1]/3|0)===(m/3|0))continue;if(!can(s,m/3|0))continue;const t=ap(s,m),k=key(t);if(!seen.has(k)){seen.add(k);tree.push({s:t,q:[...q,m]})}}}
+ const mac=new Map();
+ for(let drop=3;drop<=8;drop++){const g=new Map();const keep=pieces.map((p,i)=>(i*7+drop*3)%20).map((v,i)=>v>=drop?pieces[i]:null).filter(Boolean);
+  for(const e of tree){const k=keep.map(p=>e.s[p[0]]+','+e.s[p[1]]).join();const o=g.get(k);if(!o){g.set(k,e);continue}
+   const q=[...o.q,...e.q.slice().reverse().map(inv)],r=run(solved,q);if(!r)continue;const ek=key(r);if(ek!==key(solved)&&(!mac.has(ek)||mac.get(ek).length>q.length))mac.set(ek,q)}}
+ const gens=[...mac.values()].sort((a,b)=>a.length-b.length).slice(0,6000);
+ const short=tree.filter(e=>e.q.length<=3).map(e=>e.q);
+ let s=start,sol=[];const done=[];let top=0;
+ const base=s;
+ for(let att=1;;att++){
+ s=base;sol=[];done.length=0;
+ if(att>1)for(let n=0;n<att%25+2;n++){const m=Math.random()*18|0;if(can(s,m/3|0)){s=ap(s,m);sol.push(m)}}
+ const rank=new Map(pieces.map(p=>[p,(p.some(i=>blocks.some(b=>b.includes(i)))?-10:0)+S[p[0]].p[1]*(att%3==0?-1:1)+(att>1?Math.random()*(att%2?3:.9):0)]));
+ const order=pieces.slice().sort((a,b)=>rank.get(a)-rank.get(b));
+ let stuck=false;const t1=Date.now();
+ for(const pc of order){done.push(pc);log('Intento '+att+': pieza '+done.length+' de 20 (mejor hasta ahora: '+top+')');top=Math.max(top,done.length-1);
+  const good=t=>done.every(p=>p.every(i=>t[i]===i));
+  if(good(s))continue;let best=null;
+  for(const e of tree){const t=run(s,e.q);if(t&&good(t)){best=e.q;break}}
+  if(!best)for(const a of short){const x=run(s,a);if(!x)continue;const back=a.slice().reverse().map(inv);
+   for(const g of gens){const y=run(x,g);if(!y)continue;for(const tail of [back,[]]){const z=run(y,tail);if(z&&good(z)){const q=[...a,...g,...tail];if(!best||q.length<best.length)best=q}}}
+   if(best||Date.now()-t1>20000)break}
+  if(!best){const k=t=>done.map(p=>p.map(i=>t[i])).join(),g=new Map();for(const e of tree){const x=k(e.s);if(!g.has(x))g.set(x,e.q)}
+   const fr=[{s,q:[]}],vis=new Set([key(s)]);for(let n=0;n<fr.length&&!best&&fr.length<150000;n++){const e=fr[n];for(let m=0;m<18&&!best;m++){if(!can(e.s,m/3|0))continue;const y=ap(e.s,m),ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,m];fr.push({s:y,q});const b=g.get(k(y));if(b){const c=[...q,...b.slice().reverse().map(inv)],z=run(s,c);if(z&&good(z))best=c}}}}
+  if(!best){ // combinar algoritmos para todo lo que falta
+   const low=done.slice(0,-1),fin=gens.filter(g=>low.every(p=>p.every(i=>{let c=i;for(const m of g)c=P[m][c];return c===i})));
+   for(let m=0;m<18;m++)fin.push([m]);
+   const fr=[{s,q:[]}],vis=new Set([key(s)]),T=Date.now();
+   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt([...sol,...q])};fr.push({s:y,q})}}
+   stuck=true;break}
+  s=run(s,best);sol.push(...best)}
+ if(!stuck)return{ok:true,att,sol:fmt(sol)}}}
+function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1,l=o[o.length-1];if(l&&l[0]===f){l[1]=(l[1]+t)%4;if(!l[1])o.pop()}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
+return{solve,start,run,check}}
+
+onmessage=e=>{try{postMessage({r:engine(e.data.glue,e.data.col).solve(t=>postMessage({t}))})}catch(x){postMessage({err:x.message})}}
+</script>
+<script>
+function engine(glue,col){
+const S=[],id={};for(let x=-1;x<2;x++)for(let y=-1;y<2;y++)for(let z=-1;z<2;z++){const p=[x,y,z];for(let a=0;a<3;a++)if(p[a]){const n=[0,0,0];n[a]=p[a];id[p+'|'+n]=S.length;S.push({p,n})}}
+const AX=[1,1,0,0,2,2],SG=[1,-1,1,-1,1,-1],FN='UDRLFB';
+const rot=(v,a,s)=>{const i=(a+1)%3,j=(a+2)%3,w=v.slice();w[i]=s*v[j]+0;w[j]=-s*v[i]+0;return w};
+const P=[];for(let m=0;m<18;m++){const a=AX[m/3|0],s=SG[m/3|0];P.push(S.map(({p,n},i)=>{if(p[a]!==s)return i;for(let t=0;t<=m%3;t++){p=rot(p,a,s);n=rot(n,a,s)}return id[p+'|'+n]}))}
+// facelet (face,k) -> cubie position
+const cell=(f,k)=>{const r=k/3|0,c=k%3,h=c-1,v=r-1;return [[h,1,v],[h,-1,-v],[1,-v,-h],[-1,-v,h],[h,-v,1],[-h,-v,-1]][f]};
+const nrm=f=>{const n=[0,0,0];n[AX[f]]=SG[f];return n};
+const par={},find=k=>par[k]&&par[k]!==k?find(par[k]):k;
+for(const[f,a,b]of glue){const x=find(''+cell(f,a)),y=find(''+cell(f,b));par[x]=x;par[y]=x}
+const groups={};for(const k in par)(groups[find(k)]=groups[find(k)]||[]).push(k);
+let blocks=Object.values(groups).map(g=>g.map(c=>S.findIndex(s=>''+s.p===c)));
+const can=(s,f)=>blocks.every(b=>{let n=0;for(const h of b)if(S[s[h]].p[AX[f]]===SG[f])n++;return !n||n===b.length});
+const ap=(s,m)=>s.map(i=>P[m][i]);
+const run=(s,seq)=>{for(const m of seq){if(!can(s,m/3|0))return null;s=ap(s,m)}return s};
+const solved=S.map((_,i)=>i);
+const cub={};S.forEach((s,i)=>(cub[s.p]=cub[s.p]||[]).push(i));
+const pieces=Object.values(cub).filter(c=>c.length>1);
+// state from colours
+const at=S.map(({p,n})=>{for(let f=0;f<6;f++)if(''+nrm(f)===''+n)for(let k=0;k<9;k++)if(''+cell(f,k)===''+p)return col[f][k]});
+const home=S.map(({n})=>[0,1,2,3,4,5].find(f=>''+nrm(f)===''+n));
+const start=solved.slice(),used=new Set();
+for(const h of pieces){const want=h.map(i=>home[i]).sort().join();const c=pieces.find(c=>!used.has(c)&&c.map(i=>at[i]).sort().join()===want);if(!c)throw Error('Los colores no forman un cubo válido: revisa las caras.');used.add(c);for(const i of h)start[i]=c.find(j=>at[j]===home[i])}
+blocks=blocks.map(b=>b.map(c=>start.indexOf(c)));
+function check(){
+ const posOf=h=>cub[S[start[h]].p],axis=i=>S[i].n.findIndex(v=>v);
+ let tw=0,fl=0,odd=0,n2=0,n3=0;const seenP=new Set();
+ for(const pc of pieces){const to=posOf(pc[0]);
+  const prim=c=>c.find(i=>S[i].n[1])??c.find(i=>S[i].n[2]);
+  const a=axis(start[prim(pc)]);
+  if(pc.length===3){const[x,y,z]=S[to[0]].p;tw+=(x*y*z>0?[1,0,2]:[1,2,0]).indexOf(a)}
+  else if(a!==axis(prim(to)))fl++;
+  if(!seenP.has(pc)){let c=pc,len=0;while(!seenP.has(c)){seenP.add(c);const t=posOf(c[0]);c=pieces.find(q=>S[q[0]].p+''===S[t[0]].p+'');len++}odd^=(len-1)&1}}
+ if(tw%3)throw Error('Imposible: hay alguna esquina girada (el giro total de las esquinas no cuadra).');
+ if(fl%2)throw Error('Imposible: hay una arista volteada (tienen que ser un número par).');
+ if(odd)throw Error('Imposible: hay dos piezas intercambiadas. Revisa los colores.');
+ let R=[v=>v];const rs=[0,1,2].map(a=>v=>rot(v,a,1)),keyR=f=>''+[[1,0,0],[0,1,0],[0,0,1]].map(f),have=new Set([keyR(R[0])]);
+ for(let i=0;i<R.length;i++)for(const r of rs){const f=R[i],g=v=>r(f(v));if(!have.has(keyR(g))){have.add(keyR(g));R.push(g)}}
+ for(const b of blocks){const st=b.flatMap(h=>cub[S[h].p]);
+  if(!R.some(r=>st.every(i=>r(S[i].p)+''===S[start[i]].p+''&&r(S[i].n)+''===S[start[i]].n+'')))throw Error('Imposible: un bloque pegado aparece separado o mal orientado. Revisa los pegados y los colores.')}
+}
+function solve(log){
+ check();
+ const inv=m=>m-m%3+2-m%3, key=s=>String.fromCharCode(...s);
+ log('Preparando algoritmos…');
+ const tree=[{s:solved,q:[]}],seen=new Set([key(solved)]);
+ for(let n=0;n<tree.length&&tree.length<120000;n++){const{s,q}=tree[n];for(let m=0;m<18;m++){if(q.length&&(q[q.length-1]/3|0)===(m/3|0))continue;if(!can(s,m/3|0))continue;const t=ap(s,m),k=key(t);if(!seen.has(k)){seen.add(k);tree.push({s:t,q:[...q,m]})}}}
+ const mac=new Map();
+ for(let drop=3;drop<=8;drop++){const g=new Map();const keep=pieces.map((p,i)=>(i*7+drop*3)%20).map((v,i)=>v>=drop?pieces[i]:null).filter(Boolean);
+  for(const e of tree){const k=keep.map(p=>e.s[p[0]]+','+e.s[p[1]]).join();const o=g.get(k);if(!o){g.set(k,e);continue}
+   const q=[...o.q,...e.q.slice().reverse().map(inv)],r=run(solved,q);if(!r)continue;const ek=key(r);if(ek!==key(solved)&&(!mac.has(ek)||mac.get(ek).length>q.length))mac.set(ek,q)}}
+ const gens=[...mac.values()].sort((a,b)=>a.length-b.length).slice(0,6000);
+ const short=tree.filter(e=>e.q.length<=3).map(e=>e.q);
+ let s=start,sol=[];const done=[];let top=0;
+ const base=s;
+ for(let att=1;;att++){
+ s=base;sol=[];done.length=0;
+ if(att>1)for(let n=0;n<att%25+2;n++){const m=Math.random()*18|0;if(can(s,m/3|0)){s=ap(s,m);sol.push(m)}}
+ const rank=new Map(pieces.map(p=>[p,(p.some(i=>blocks.some(b=>b.includes(i)))?-10:0)+S[p[0]].p[1]*(att%3==0?-1:1)+(att>1?Math.random()*(att%2?3:.9):0)]));
+ const order=pieces.slice().sort((a,b)=>rank.get(a)-rank.get(b));
+ let stuck=false;const t1=Date.now();
+ for(const pc of order){done.push(pc);log('Intento '+att+': pieza '+done.length+' de 20 (mejor hasta ahora: '+top+')');top=Math.max(top,done.length-1);
+  const good=t=>done.every(p=>p.every(i=>t[i]===i));
+  if(good(s))continue;let best=null;
+  for(const e of tree){const t=run(s,e.q);if(t&&good(t)){best=e.q;break}}
+  if(!best)for(const a of short){const x=run(s,a);if(!x)continue;const back=a.slice().reverse().map(inv);
+   for(const g of gens){const y=run(x,g);if(!y)continue;for(const tail of [back,[]]){const z=run(y,tail);if(z&&good(z)){const q=[...a,...g,...tail];if(!best||q.length<best.length)best=q}}}
+   if(best||Date.now()-t1>20000)break}
+  if(!best){const k=t=>done.map(p=>p.map(i=>t[i])).join(),g=new Map();for(const e of tree){const x=k(e.s);if(!g.has(x))g.set(x,e.q)}
+   const fr=[{s,q:[]}],vis=new Set([key(s)]);for(let n=0;n<fr.length&&!best&&fr.length<150000;n++){const e=fr[n];for(let m=0;m<18&&!best;m++){if(!can(e.s,m/3|0))continue;const y=ap(e.s,m),ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,m];fr.push({s:y,q});const b=g.get(k(y));if(b){const c=[...q,...b.slice().reverse().map(inv)],z=run(s,c);if(z&&good(z))best=c}}}}
+  if(!best){ // combinar algoritmos para todo lo que falta
+   const low=done.slice(0,-1),fin=gens.filter(g=>low.every(p=>p.every(i=>{let c=i;for(const m of g)c=P[m][c];return c===i})));
+   for(let m=0;m<18;m++)fin.push([m]);
+   const fr=[{s,q:[]}],vis=new Set([key(s)]),T=Date.now();
+   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt([...sol,...q])};fr.push({s:y,q})}}
+   stuck=true;break}
+  s=run(s,best);sol.push(...best)}
+ if(!stuck)return{ok:true,att,sol:fmt(sol)}}}
+function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1,l=o[o.length-1];if(l&&l[0]===f){l[1]=(l[1]+t)%4;if(!l[1])o.pop()}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
+return{solve,start,run,check}}
+
+const C=['#fff','#ffd500','#d22','#f80','#0a4','#15c'],N=['U (blanco)','D (amarillo)','R (rojo)','L (naranja)','F (verde)','B (azul)'];
+let col,glue,mode,brush=0,pick=null,w;
+function stop(){if(w)w.terminate();st.disabled=true}
+function reset(){stop();col=C.map((_,i)=>Array(9).fill(i));glue=[];mode='g';pick=null;out.textContent=msg.textContent='';draw()}
+function draw(){
+mg.className=mode=='g'?'on':'';mc.className=mode=='c'?'on':'';
+help.textContent=mode=='g'?'Sobre tu cubo tal como está ahora (centro blanco arriba, verde al frente): toca dos casillas contiguas de una cara para pegarlas o despegarlas. El mismo número indica pegado.':'Elige un color y pinta cómo está el cubo ahora (blanco arriba, verde al frente). Para U, inclina el cubo hacia ti; para D, al revés.';
+pal.innerHTML='';if(mode=='c')C.forEach((c,i)=>{const b=document.createElement('button');b.style.background=c;b.textContent=brush==i?'✓':'\u2003';b.style.color='#000';b.onclick=()=>{brush=i;draw()};pal.append(b)});
+const lab={};glue.forEach(([f,a,b],i)=>{const l=lab[f+'_'+a]||lab[f+'_'+b]||i+1;lab[f+'_'+a]=lab[f+'_'+b]=l});
+net.innerHTML='';[-1,0,-1,-1,3,4,2,5,-1,1,-1,-1].forEach(f=>{const d=document.createElement('div');net.append(d);if(f<0)return;d.className='f';d.title=N[f];
+for(let k=0;k<9;k++){const c=document.createElement('b');c.style.background=C[col[f][k]];c.textContent=lab[f+'_'+k]||'';if(mode=='g'){if(pick&&pick[0]==f&&pick[1]==k)c.style.outline='3px solid #e0e'}
+c.onclick=()=>{if(mode=='c'){if(k!=4)col[f][k]=brush}else if(pick&&pick[0]==f&&Math.abs((pick[1]%3)-(k%3))+Math.abs((pick[1]/3|0)-(k/3|0))==1){const a=Math.min(k,pick[1]),b=Math.max(k,pick[1]),i=glue.findIndex(g=>g[0]==f&&g[1]==a&&g[2]==b);i<0?glue.push([f,a,b]):glue.splice(i,1);pick=null}else pick=[f,k];draw()};d.append(c)}});validate()}
+function validate(){stop();out.textContent='';let m='';const n=C.map((_,i)=>col.flat().filter(x=>x==i).length);
+if(n.some(x=>x!=9))m='Colores sin cuadrar: '+n.map((x,i)=>x==9?'':N[i].split(' ')[1]+' '+x+'/9').filter(Boolean).join(', ');else try{engine(glue,col).check()}catch(x){m=x.message}
+msg.textContent=m;go.disabled=!!m}
+mg.onclick=()=>{mode='g';draw()};mc.onclick=()=>{mode='c';draw()};rs.onclick=reset;st.onclick=()=>{stop();msg.textContent='Búsqueda parada.'};
+go.onclick=()=>{if(w)w.terminate();out.textContent='';msg.textContent='Buscando…';
+w=new Worker(URL.createObjectURL(new Blob([document.getElementById('w').textContent],{type:'text/javascript'})));
+w.onmessage=({data:d})=>{if(d.t)msg.textContent=d.t;else if(d.err)msg.textContent=d.err;else{msg.textContent=d.r.ok?(d.r.sol.length?d.r.sol.length+' movimientos:':'Ya está resuelto.'):'Solución incompleta: solo he podido colocar '+d.r.n+' de 20 piezas. Estos movimientos llegan hasta ahí:';out.textContent=d.r.sol.join(' ')}if(!d.t)st.disabled=true};
+st.disabled=false;
+w.postMessage({glue,col})};
+reset()
+</script>
