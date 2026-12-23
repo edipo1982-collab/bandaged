@@ -20,7 +20,7 @@ button.on,#go{background:var(--ac);border-color:var(--ac);color:#fff}button:disa
 <section><div class="row"><button id="mg">Pegar piezas</button><button id="mc">Pintar colores</button></div><div id="pal"></div><p id="help"></p></section>
 <section id="net"></section>
 <div class="row"><button id="go">Resolver</button><button id="st" disabled>Parar</button><button id="rs">Borrar todo</button></div>
-<p id="msg" role="status"></p><section id="sec"><p id="out"></p></section>
+<p id="msg" role="status"></p><p id="slow" hidden>⚠️ Está tardando más de lo normal. Puede que hayas introducido algo mal: revisa los colores y las piezas pegadas, o pulsa «Parar».</p><section id="sec"><p id="out"></p></section>
 <style>#sec:has(#out:empty){display:none}</style>
 <script type="text/js-worker" id="w">
 function engine(glue,col){
@@ -64,9 +64,45 @@ function check(){
  for(const b of blocks){const st=b.flatMap(h=>cub[S[h].p]);
   if(!R.some(r=>st.every(i=>r(S[i].p)+''===S[start[i]].p+''&&r(S[i].n)+''===S[start[i]].n+'')))throw Error('Imposible: un bloque pegado aparece separado o mal orientado. Revisa los pegados y los colores.')}
 }
+const key=s=>String.fromCharCode(...s);
+function twoPhase(log){
+ log('Buscando una solución corta…');
+ const corners=pieces.filter(p=>p.length===3),edges=pieces.filter(p=>p.length===2),mid=edges.filter(p=>S[p[0]].p[1]===0),ud=edges.filter(p=>S[p[0]].p[1]!==0);
+ const prim=new Set(pieces.map(c=>c.find(i=>S[i].n[1])??c.find(i=>S[i].n[2]))),own=[];pieces.forEach((p,n)=>p.forEach(i=>own[i]=n));
+ const inv=s=>{const v=[];for(let i=0;i<54;i++)v[s[i]]=i;return v};
+ const ori=list=>v=>list.map(c=>c.findIndex(i=>prim.has(v[i]))).join('');
+ const who=list=>v=>list.map(c=>own[v[c[0]]]).join();
+ const ALL=[...Array(18).keys()],G1=[0,1,2,3,4,5,7,10,13,16];
+ const table=(f,mv)=>{const ix=new Map([[f(inv(solved)),0]]),rep=[solved],T=[];for(let n=0;n<rep.length;n++){T.push([]);for(const m of mv){const t=ap(rep[n],m),k=f(inv(t));let j=ix.get(k);if(j===undefined){j=rep.length;ix.set(k,j);rep.push(t)}T[n].push(j)}}return{T,n:rep.length,at:s=>ix.get(f(inv(s)))}};
+ const tw=table(ori(corners),ALL),fl=table(ori(edges),ALL),sl=table(v=>edges.map(c=>mid.some(p=>p.includes(v[c[0]]))?1:0).join(''),ALL);
+ const cp=table(who(corners),G1),ep=table(who(ud),G1),sp=table(who(mid),G1);
+ const prune=(A,B,nm)=>{const d=new Int8Array(A.n*B.n).fill(-1),q=[0];d[0]=0;for(let h=0;h<q.length;h++){const x=q[h],a=x/B.n|0,b=x%B.n;for(let m=0;m<nm;m++){const y=A.T[a][m]*B.n+B.T[b][m];if(d[y]<0){d[y]=d[x]+1;q.push(y)}}}return(a,b)=>d[a*B.n+b]};
+ const h1=prune(tw,sl,18),h2=prune(fl,sl,18),h3=prune(cp,sp,10),h4=prune(ep,sp,10);
+ const skip=(q,f)=>{if(!q.length)return false;const l=q[q.length-1]/3|0;return l===f||((l>>1)===(f>>1)&&l>f)};
+ let best=null;const T=Date.now(),over=()=>best&&Date.now()-T>4000;
+ const p2=(a,b,c,d,q)=>{if(!d)return a===cp.at(solved)&&b===ep.at(solved)&&c===sp.at(solved);if(h3(a,c)>d||h4(b,c)>d)return false;
+  for(let j=0;j<10;j++){const m=G1[j];if(skip(q,m/3|0))continue;q.push(m);if(p2(cp.T[a][j],ep.T[b][j],sp.T[c][j],d-1,q))return true;q.pop()}return false};
+ const p1=(a,b,c,d,q)=>{if(over())return;if(h1(a,c)>d||h2(b,c)>d)return;
+  if(!d){if(q.length&&G1.includes(q[q.length-1]))return;let s=start;for(const m of q)s=ap(s,m);const x=cp.at(s),y=ep.at(s),z=sp.at(s),max=Math.min(12,(best?best.length:40)-q.length-1);
+   for(let e=0;e<=max;e++){const r=q.slice();if(p2(x,y,z,e,r)){best=r;break}}return}
+  for(let m=0;m<18;m++){if(skip(q,m/3|0))continue;q.push(m);p1(tw.T[a][m],fl.T[b][m],sl.T[c][m],d-1,q);q.pop()}};
+ for(let d=0;d<22&&!over();d++){if(best&&d>=best.length)break;p1(tw.at(start),fl.at(start),sl.at(start),d,[])}
+ return best;
+}
+// recorta rodeos en soluciones largas, respetando los bloques
+function shorten(q,log){
+ log('Acortando la solución ('+q.length+' giros)…');const T=Date.now();
+ for(let again=true;again&&Date.now()-T<20000;){again=false;const st=[start];for(const m of q)st.push(ap(st[st.length-1],m));
+  for(let i=0;i<q.length&&Date.now()-T<20000;i++){const at=new Map();for(let j=i+1;j<st.length;j++)at.set(key(st[j]),j);
+   const fr=[{s:st[i],p:[]}],vis=new Set([key(st[i])]);let gain=0,cut;
+   for(let n=0;n<fr.length&&vis.size<15000;n++){const e=fr[n];if(e.p.length>6)break;const j=at.get(key(e.s));if(j!==undefined&&j-i-e.p.length>gain){gain=j-i-e.p.length;cut=[j,e.p]}
+    for(let m=0;m<18;m++){if(!can(e.s,m/3|0))continue;const y=ap(e.s,m),k=key(y);if(!vis.has(k)){vis.add(k);fr.push({s:y,p:[...e.p,m]})}}}
+   if(gain){q=[...q.slice(0,i),...cut[1],...q.slice(cut[0])];again=true;break}}}
+ return q}
 function solve(log){
  check();
- const inv=m=>m-m%3+2-m%3, key=s=>String.fromCharCode(...s);
+ if(!blocks.length){const b=twoPhase(log);if(b)return{ok:true,sol:fmt(b)}}
+ const inv=m=>m-m%3+2-m%3;
  log('Preparando algoritmos…');
  const tree=[{s:solved,q:[]}],seen=new Set([key(solved)]);
  for(let n=0;n<tree.length&&tree.length<120000;n++){const{s,q}=tree[n];for(let m=0;m<18;m++){if(q.length&&(q[q.length-1]/3|0)===(m/3|0))continue;if(!can(s,m/3|0))continue;const t=ap(s,m),k=key(t);if(!seen.has(k)){seen.add(k);tree.push({s:t,q:[...q,m]})}}}
@@ -97,11 +133,11 @@ function solve(log){
    const low=done.slice(0,-1),fin=gens.filter(g=>low.every(p=>p.every(i=>{let c=i;for(const m of g)c=P[m][c];return c===i})));
    for(let m=0;m<18;m++)fin.push([m]);
    const fr=[{s,q:[]}],vis=new Set([key(s)]),T=Date.now();
-   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt([...sol,...q])};fr.push({s:y,q})}}
+   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt(shorten([...sol,...q],log))};fr.push({s:y,q})}}
    stuck=true;break}
   s=run(s,best);sol.push(...best)}
- if(!stuck)return{ok:true,att,sol:fmt(sol)}}}
-function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1,l=o[o.length-1];if(l&&l[0]===f){l[1]=(l[1]+t)%4;if(!l[1])o.pop()}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
+ if(!stuck)return{ok:true,att,sol:fmt(shorten(sol,log))}}}
+function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1;let i=o.length-1;if(i>=0&&o[i][0]!==f&&o[i][0]>>1===f>>1)i--;if(i>=0&&o[i][0]===f){o[i][1]=(o[i][1]+t)%4;if(!o[i][1])o.splice(i,1)}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
 return{solve,start,run,check}}
 
 onmessage=e=>{try{postMessage({r:engine(e.data.glue,e.data.col).solve(t=>postMessage({t}))})}catch(x){postMessage({err:x.message})}}
@@ -148,9 +184,45 @@ function check(){
  for(const b of blocks){const st=b.flatMap(h=>cub[S[h].p]);
   if(!R.some(r=>st.every(i=>r(S[i].p)+''===S[start[i]].p+''&&r(S[i].n)+''===S[start[i]].n+'')))throw Error('Imposible: un bloque pegado aparece separado o mal orientado. Revisa los pegados y los colores.')}
 }
+const key=s=>String.fromCharCode(...s);
+function twoPhase(log){
+ log('Buscando una solución corta…');
+ const corners=pieces.filter(p=>p.length===3),edges=pieces.filter(p=>p.length===2),mid=edges.filter(p=>S[p[0]].p[1]===0),ud=edges.filter(p=>S[p[0]].p[1]!==0);
+ const prim=new Set(pieces.map(c=>c.find(i=>S[i].n[1])??c.find(i=>S[i].n[2]))),own=[];pieces.forEach((p,n)=>p.forEach(i=>own[i]=n));
+ const inv=s=>{const v=[];for(let i=0;i<54;i++)v[s[i]]=i;return v};
+ const ori=list=>v=>list.map(c=>c.findIndex(i=>prim.has(v[i]))).join('');
+ const who=list=>v=>list.map(c=>own[v[c[0]]]).join();
+ const ALL=[...Array(18).keys()],G1=[0,1,2,3,4,5,7,10,13,16];
+ const table=(f,mv)=>{const ix=new Map([[f(inv(solved)),0]]),rep=[solved],T=[];for(let n=0;n<rep.length;n++){T.push([]);for(const m of mv){const t=ap(rep[n],m),k=f(inv(t));let j=ix.get(k);if(j===undefined){j=rep.length;ix.set(k,j);rep.push(t)}T[n].push(j)}}return{T,n:rep.length,at:s=>ix.get(f(inv(s)))}};
+ const tw=table(ori(corners),ALL),fl=table(ori(edges),ALL),sl=table(v=>edges.map(c=>mid.some(p=>p.includes(v[c[0]]))?1:0).join(''),ALL);
+ const cp=table(who(corners),G1),ep=table(who(ud),G1),sp=table(who(mid),G1);
+ const prune=(A,B,nm)=>{const d=new Int8Array(A.n*B.n).fill(-1),q=[0];d[0]=0;for(let h=0;h<q.length;h++){const x=q[h],a=x/B.n|0,b=x%B.n;for(let m=0;m<nm;m++){const y=A.T[a][m]*B.n+B.T[b][m];if(d[y]<0){d[y]=d[x]+1;q.push(y)}}}return(a,b)=>d[a*B.n+b]};
+ const h1=prune(tw,sl,18),h2=prune(fl,sl,18),h3=prune(cp,sp,10),h4=prune(ep,sp,10);
+ const skip=(q,f)=>{if(!q.length)return false;const l=q[q.length-1]/3|0;return l===f||((l>>1)===(f>>1)&&l>f)};
+ let best=null;const T=Date.now(),over=()=>best&&Date.now()-T>4000;
+ const p2=(a,b,c,d,q)=>{if(!d)return a===cp.at(solved)&&b===ep.at(solved)&&c===sp.at(solved);if(h3(a,c)>d||h4(b,c)>d)return false;
+  for(let j=0;j<10;j++){const m=G1[j];if(skip(q,m/3|0))continue;q.push(m);if(p2(cp.T[a][j],ep.T[b][j],sp.T[c][j],d-1,q))return true;q.pop()}return false};
+ const p1=(a,b,c,d,q)=>{if(over())return;if(h1(a,c)>d||h2(b,c)>d)return;
+  if(!d){if(q.length&&G1.includes(q[q.length-1]))return;let s=start;for(const m of q)s=ap(s,m);const x=cp.at(s),y=ep.at(s),z=sp.at(s),max=Math.min(12,(best?best.length:40)-q.length-1);
+   for(let e=0;e<=max;e++){const r=q.slice();if(p2(x,y,z,e,r)){best=r;break}}return}
+  for(let m=0;m<18;m++){if(skip(q,m/3|0))continue;q.push(m);p1(tw.T[a][m],fl.T[b][m],sl.T[c][m],d-1,q);q.pop()}};
+ for(let d=0;d<22&&!over();d++){if(best&&d>=best.length)break;p1(tw.at(start),fl.at(start),sl.at(start),d,[])}
+ return best;
+}
+// recorta rodeos en soluciones largas, respetando los bloques
+function shorten(q,log){
+ log('Acortando la solución ('+q.length+' giros)…');const T=Date.now();
+ for(let again=true;again&&Date.now()-T<20000;){again=false;const st=[start];for(const m of q)st.push(ap(st[st.length-1],m));
+  for(let i=0;i<q.length&&Date.now()-T<20000;i++){const at=new Map();for(let j=i+1;j<st.length;j++)at.set(key(st[j]),j);
+   const fr=[{s:st[i],p:[]}],vis=new Set([key(st[i])]);let gain=0,cut;
+   for(let n=0;n<fr.length&&vis.size<15000;n++){const e=fr[n];if(e.p.length>6)break;const j=at.get(key(e.s));if(j!==undefined&&j-i-e.p.length>gain){gain=j-i-e.p.length;cut=[j,e.p]}
+    for(let m=0;m<18;m++){if(!can(e.s,m/3|0))continue;const y=ap(e.s,m),k=key(y);if(!vis.has(k)){vis.add(k);fr.push({s:y,p:[...e.p,m]})}}}
+   if(gain){q=[...q.slice(0,i),...cut[1],...q.slice(cut[0])];again=true;break}}}
+ return q}
 function solve(log){
  check();
- const inv=m=>m-m%3+2-m%3, key=s=>String.fromCharCode(...s);
+ if(!blocks.length){const b=twoPhase(log);if(b)return{ok:true,sol:fmt(b)}}
+ const inv=m=>m-m%3+2-m%3;
  log('Preparando algoritmos…');
  const tree=[{s:solved,q:[]}],seen=new Set([key(solved)]);
  for(let n=0;n<tree.length&&tree.length<120000;n++){const{s,q}=tree[n];for(let m=0;m<18;m++){if(q.length&&(q[q.length-1]/3|0)===(m/3|0))continue;if(!can(s,m/3|0))continue;const t=ap(s,m),k=key(t);if(!seen.has(k)){seen.add(k);tree.push({s:t,q:[...q,m]})}}}
@@ -181,16 +253,17 @@ function solve(log){
    const low=done.slice(0,-1),fin=gens.filter(g=>low.every(p=>p.every(i=>{let c=i;for(const m of g)c=P[m][c];return c===i})));
    for(let m=0;m<18;m++)fin.push([m]);
    const fr=[{s,q:[]}],vis=new Set([key(s)]),T=Date.now();
-   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt([...sol,...q])};fr.push({s:y,q})}}
+   for(let n=0;n<fr.length&&Date.now()-T<8000&&vis.size<150000;n++){const e=fr[n];for(const g of fin){const y=run(e.s,g);if(!y)continue;const ky=key(y);if(vis.has(ky))continue;vis.add(ky);const q=[...e.q,...g];if(ky===key(solved))return{ok:true,sol:fmt(shorten([...sol,...q],log))};fr.push({s:y,q})}}
    stuck=true;break}
   s=run(s,best);sol.push(...best)}
- if(!stuck)return{ok:true,att,sol:fmt(sol)}}}
-function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1,l=o[o.length-1];if(l&&l[0]===f){l[1]=(l[1]+t)%4;if(!l[1])o.pop()}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
+ if(!stuck)return{ok:true,att,sol:fmt(shorten(sol,log))}}}
+function fmt(q){const o=[];for(const m of q){const f=m/3|0,t=m%3+1;let i=o.length-1;if(i>=0&&o[i][0]!==f&&o[i][0]>>1===f>>1)i--;if(i>=0&&o[i][0]===f){o[i][1]=(o[i][1]+t)%4;if(!o[i][1])o.splice(i,1)}else o.push([f,t])}return o.map(([f,t])=>FN[f]+['','','2',"'"][t])}
 return{solve,start,run,check}}
 
 const C=['#fff','#ffd500','#d22','#f80','#0a4','#15c'],N=['U (blanco)','D (amarillo)','R (rojo)','L (naranja)','F (verde)','B (azul)'];
 let col,glue,mode,brush=0,pick=null,w;
-function stop(){if(w)w.terminate();st.disabled=true}
+let tm;
+function stop(){clearTimeout(tm);slow.hidden=true;if(w)w.terminate();st.disabled=true}
 function reset(){stop();col=C.map((_,i)=>Array(9).fill(i));glue=[];mode='g';pick=null;out.textContent=msg.textContent='';draw()}
 function draw(){
 mg.className=mode=='g'?'on':'';mc.className=mode=='c'?'on':'';
@@ -206,8 +279,8 @@ msg.textContent=m;go.disabled=!!m}
 mg.onclick=()=>{mode='g';draw()};mc.onclick=()=>{mode='c';draw()};rs.onclick=reset;st.onclick=()=>{stop();msg.textContent='Búsqueda parada.'};
 go.onclick=()=>{if(w)w.terminate();out.textContent='';msg.textContent='Buscando…';
 w=new Worker(URL.createObjectURL(new Blob([document.getElementById('w').textContent],{type:'text/javascript'})));
-w.onmessage=({data:d})=>{if(d.t)msg.textContent=d.t;else if(d.err)msg.textContent=d.err;else{msg.textContent=d.r.ok?(d.r.sol.length?d.r.sol.length+' movimientos:':'Ya está resuelto.'):'Solución incompleta: solo he podido colocar '+d.r.n+' de 20 piezas. Estos movimientos llegan hasta ahí:';out.textContent=d.r.sol.join(' ')}if(!d.t)st.disabled=true};
-st.disabled=false;
+w.onmessage=({data:d})=>{if(d.t)msg.textContent=d.t;else if(d.err)msg.textContent=d.err;else{msg.textContent=d.r.ok?(d.r.sol.length?d.r.sol.length+' movimientos:':'Ya está resuelto.'):'Solución incompleta: solo he podido colocar '+d.r.n+' de 20 piezas. Estos movimientos llegan hasta ahí:';out.textContent=d.r.sol.join(' ')}if(!d.t){st.disabled=true;clearTimeout(tm);slow.hidden=true}};
+st.disabled=false;tm=setTimeout(()=>slow.hidden=false,30000);
 w.postMessage({glue,col})};
 reset()
 </script>
